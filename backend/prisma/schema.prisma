@@ -1,0 +1,268 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  PROVIDER
+  ADMIN
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum BookingStatus {
+  REQUESTED
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  PAY_AFTER_SERVICE
+}
+
+enum ComplaintStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  REJECTED
+}
+
+enum NotificationType {
+  BOOKING_REQUESTED
+  BOOKING_ACCEPTED
+  BOOKING_REJECTED
+  BOOKING_CANCELLED
+  BOOKING_IN_PROGRESS
+  BOOKING_COMPLETED
+  NEW_REVIEW
+  COMPLAINT_UPDATE
+  PROVIDER_REVIEW
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  email        String   @unique // always stored lowercase by the API
+  phone        String
+  passwordHash String
+  role         Role     @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  providerProfile    ProviderProfile?
+  bookings           Booking[]
+  reviews            Review[]
+  notifications      Notification[]
+  complaints         Complaint[]            @relation("ComplaintCustomer")
+  resolvedComplaints Complaint[]            @relation("ComplaintResolver")
+  statusChanges      BookingStatusHistory[]
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model ProviderProfile {
+  id              String         @id @default(uuid()) @db.Uuid
+  userId          String         @unique @db.Uuid
+  bio             String?
+  experienceYears Int            @default(0)
+  profileImageUrl String?
+  approvalStatus  ApprovalStatus @default(PENDING)
+  rejectionReason String?
+  reviewedAt      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  services Service[]
+  areas    ServiceArea[]
+  slots    AvailabilitySlot[]
+  bookings Booking[]
+  reviews  Review[]
+
+  @@index([approvalStatus])
+  @@map("provider_profiles")
+}
+
+model ServiceCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  icon        String? // Lucide icon name used by the frontend
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  services Service[]
+
+  @@map("service_categories")
+}
+
+model Service {
+  id              String   @id @default(uuid()) @db.Uuid
+  providerId      String   @db.Uuid
+  categoryId      String   @db.Uuid
+  title           String
+  description     String?
+  price           Decimal  @db.Decimal(10, 2)
+  durationMinutes Int      @default(60)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  provider ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  category ServiceCategory @relation(fields: [categoryId], references: [id])
+  bookings Booking[]
+
+  @@unique([providerId, title])
+  @@index([categoryId, isActive])
+  @@map("services")
+}
+
+model ServiceArea {
+  id         String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  city       String @default("Hyderabad")
+  area       String
+
+  provider ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, city, area])
+  @@index([area])
+  @@map("service_areas")
+}
+
+model AvailabilitySlot {
+  id         String   @id @default(uuid()) @db.Uuid
+  providerId String   @db.Uuid
+  date       DateTime @db.Date
+  startTime  DateTime @db.Time(0)
+  endTime    DateTime @db.Time(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  provider ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+
+  @@unique([providerId, date, startTime])
+  @@index([providerId, date])
+  @@map("availability_slots")
+}
+
+model Booking {
+  id                 String        @id @default(uuid()) @db.Uuid
+  customerId         String        @db.Uuid
+  providerId         String        @db.Uuid
+  serviceId          String        @db.Uuid
+  slotId             String        @db.Uuid
+  status             BookingStatus @default(REQUESTED)
+  paymentMethod      PaymentMethod @default(PAY_AFTER_SERVICE)
+  priceAtBooking     Decimal       @db.Decimal(10, 2) // price copied at booking time, so later edits don't change old bookings
+  address            String
+  description        String?
+  rejectionReason    String?
+  cancellationReason String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  customer      User                   @relation(fields: [customerId], references: [id])
+  provider      ProviderProfile        @relation(fields: [providerId], references: [id])
+  service       Service                @relation(fields: [serviceId], references: [id])
+  slot          AvailabilitySlot       @relation(fields: [slotId], references: [id])
+  history       BookingStatusHistory[]
+  review        Review?
+  complaints    Complaint[]
+  notifications Notification[]
+
+  @@index([customerId, status])
+  @@index([providerId, status])
+  @@index([slotId])
+  @@map("bookings")
+}
+
+model BookingStatusHistory {
+  id          String         @id @default(uuid()) @db.Uuid
+  bookingId   String         @db.Uuid
+  fromStatus  BookingStatus? // null for the first entry (booking created)
+  toStatus    BookingStatus
+  changedById String         @db.Uuid
+  note        String?
+  createdAt   DateTime       @default(now())
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  changedBy User    @relation(fields: [changedById], references: [id])
+
+  @@index([bookingId, createdAt])
+  @@map("booking_status_history")
+}
+
+model Review {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String   @unique @db.Uuid // one review per booking
+  customerId String   @db.Uuid
+  providerId String   @db.Uuid
+  rating     Int
+  comment    String?
+  createdAt  DateTime @default(now())
+
+  booking  Booking         @relation(fields: [bookingId], references: [id])
+  customer User            @relation(fields: [customerId], references: [id])
+  provider ProviderProfile @relation(fields: [providerId], references: [id])
+
+  @@index([providerId, createdAt])
+  @@map("reviews")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  type      NotificationType
+  title     String
+  message   String
+  bookingId String?          @db.Uuid
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  booking Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model Complaint {
+  id           String          @id @default(uuid()) @db.Uuid
+  customerId   String          @db.Uuid
+  bookingId    String          @db.Uuid
+  subject      String
+  description  String
+  status       ComplaintStatus @default(OPEN)
+  adminNote    String?
+  resolvedById String?         @db.Uuid
+  resolvedAt   DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  customer   User    @relation("ComplaintCustomer", fields: [customerId], references: [id])
+  resolvedBy User?   @relation("ComplaintResolver", fields: [resolvedById], references: [id])
+  booking    Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([customerId])
+  @@map("complaints")
+}
